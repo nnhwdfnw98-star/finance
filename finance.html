@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>暖心財務管家</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        :root {
+            --bg: #fff9f0; --pink: #fff0f3; --purple: #f3e5f5; --brown: #5d4037;
+            --btn-p: #ffb7b2; --btn-s: #b2e2f2; --success: #c5e1a5; --danger: #ef9a9a;
+        }
+        body { font-family: sans-serif; background: var(--bg); color: var(--brown); margin: 0; padding: 10px; }
+        .card { background: white; border-radius: 15px; padding: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); margin-bottom: 15px; border: 1px solid var(--pink); }
+        h2 { font-size: 1.1rem; margin-top: 0; color: #ad1457; border-left: 4px solid var(--btn-p); padding-left: 10px; }
+        
+        .flex-row { display: flex; gap: 10px; margin-bottom: 10px; align-items: center; }
+        input, select { padding: 8px; border: 1px solid #ffe0e0; border-radius: 8px; width: 100%; box-sizing: border-box; font-size: 16px; }
+        
+        table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+        th { background: var(--purple); font-size: 12px; padding: 8px; }
+        td { padding: 5px; border-bottom: 1px solid #f0f0f0; }
+        .num-input { text-align: right; }
+        
+        .total-row { background: var(--pink); font-weight: bold; text-align: right; padding: 10px; border-radius: 8px; margin-top: 5px; }
+        .progress-bg { background: #eee; border-radius: 10px; height: 15px; margin: 10px 0; overflow: hidden; }
+        .progress-bar { background: var(--btn-p); height: 100%; width: 0%; transition: 0.3s; }
+        
+        .btn-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        button { padding: 12px; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; background: var(--btn-p); }
+        .btn-back { background: #ccc; margin-bottom: 10px; width: 100%; }
+        .btn-add { background: var(--success); width: auto; padding: 5px 15px; font-size: 12px; }
+
+        .page { display: none; }
+        .active { display: block; }
+        .diff-pos { color: green; font-weight: bold; }
+        .diff-neg { color: red; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="homePage" class="page active">
+    <div class="card">
+        <h2>📅 月份選擇</h2>
+        <input type="month" id="mainMonth" onchange="initData()">
+    </div>
+
+    <div class="card">
+        <h2>🎯 儲蓄目標進度</h2>
+        <div class="flex-row">
+            <span>目標:</span>
+            <input type="text" id="goalInput" class="num-input" placeholder="設定目標金額" oninput="formatAndSave(this)">
+        </div>
+        <div class="progress-bg"><div id="progressBar" class="progress-bar"></div></div>
+        <p id="progressText" style="text-align: center; font-size: 14px;">達成率: 0%</p>
+    </div>
+
+    <div class="btn-group">
+        <button onclick="showPage('budgetPage')">📊 預算分頁</button>
+        <button onclick="showPage('actualPage')">💰 實際分頁</button>
+        <button onclick="showPage('investPage')">📈 投資管理</button>
+        <button onclick="showPage('reportPage')">🏆 年度發表</button>
+    </div>
+</div>
+
+<div id="budgetPage" class="page">
+    <button class="btn-back" onclick="showPage('homePage')">← 返回</button>
+    <div class="card">
+        <h2>當月預算規劃</h2>
+        <div id="budgetItems">
+            <p>【收入項目】</p>
+            <table id="b-inc"></table>
+            <button class="btn-add" onclick="addRow('b-inc')">+ 收入</button>
+            <p>【固定支出】</p>
+            <table id="b-fix"></table>
+            <button class="btn-add" onclick="addRow('b-fix')">+ 支出</button>
+            <p>【強制儲蓄】</p>
+            <table id="b-sav"></table>
+            <button class="btn-add" onclick="addRow('b-sav')">+ 儲蓄</button>
+        </div>
+        <div class="total-row" id="budgetBalance">可動支餘額: 0</div>
+    </div>
+</div>
+
+<div id="actualPage" class="page">
+    <button class="btn-back" onclick="showPage('homePage')">← 返回</button>
+    <div class="card">
+        <h2>當月實際執行</h2>
+        <table id="actualTable">
+            <thead><tr><th>項目</th><th>預算</th><th>實際</th><th>差異</th></tr></thead>
+            <tbody id="actualBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<div id="investPage" class="page">
+    <button class="btn-back" onclick="showPage('homePage')">← 返回</button>
+    <div class="card">
+        <h2>股票配息明細</h2>
+        <table>
+            <thead><tr><th>標的</th><th>金額</th><th>類別</th><th>稅務</th></tr></thead>
+            <tbody id="stockBody"></tbody>
+        </table>
+        <button class="btn-add" onclick="addStockRow()">+ 新增明細</button>
+    </div>
+</div>
+
+<script>
+// --- 資料結構 ---
+let db = JSON.parse(localStorage.getItem('myFinanceData')) || {};
+
+function showPage(id) {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    if(id === 'actualPage') renderActual();
+}
+
+function formatAndSave(el) {
+    let val = el.value.replace(/,/g, '');
+    if(!isNaN(val) && val !== "") {
+        el.value = Number(val).toLocaleString();
+        calcAll();
+    }
+}
+
+function addRow(tableId, name="", val=0) {
+    const table = document.getElementById(tableId);
+    const row = table.insertRow();
+    row.innerHTML = `
+        <td><input type="text" value="${name}" placeholder="項目"></td>
+        <td><input type="text" class="num-input" value="${val.toLocaleString()}" oninput="formatAndSave(this)"></td>
+        <td><button onclick="this.closest('tr').remove(); calcAll();" style="background:none; color:red;">✕</button></td>
+    `;
+    calcAll();
+}
+
+function calcAll() {
+    const month = document.getElementById('mainMonth').value;
+    let income = sumTable('b-inc');
+    let fixed = sumTable('b-fix');
+    let save = sumTable('b-sav');
+    let balance = income - fixed - save;
+    
+    document.getElementById('budgetBalance').innerText = `可動支餘額: ${balance.toLocaleString()}`;
+    
+    // 更新首頁進度
+    let goal = parseInt(document.getElementById('goalInput').value.replace(/,/g, '')) || 0;
+    let percent = goal > 0 ? Math.min((save / goal) * 100, 100) : 0;
+    document.getElementById('progressBar').style.width = percent + '%';
+    document.getElementById('progressText').innerText = `本月儲蓄達成率: ${percent.toFixed(1)}%`;
+    
+    // 自動儲存
+    saveToLocal();
+}
+
+function sumTable(id) {
+    let total = 0;
+    document.querySelectorAll(`#${id} .num-input`).forEach(input => {
+        total += parseInt(input.value.replace(/,/g, '')) || 0;
+    });
+    return total;
+}
+
+function renderActual() {
+    const body = document.getElementById('actualBody');
+    body.innerHTML = "";
+    // 範例：從預算表格抓取項目對比
+    document.querySelectorAll('#budgetPage tr').forEach(tr => {
+        let inputs = tr.querySelectorAll('input');
+        if(inputs.length >= 2) {
+            let name = inputs[0].value;
+            let budgetVal = inputs[1].value;
+            let row = body.insertRow();
+            row.innerHTML = `
+                <td>${name}</td>
+                <td>${budgetVal}</td>
+                <td><input type="text" class="num-input" placeholder="填寫實際" oninput="formatAndSave(this)"></td>
+                <td class="diff">-</td>
+            `;
+        }
+    });
+}
+
+function addStockRow() {
+    const body = document.getElementById('stockBody');
+    const row = body.insertRow();
+    row.innerHTML = `
+        <td><select><option>006208</option><option>00929</option></select></td>
+        <td><input type="text" class="num-input" oninput="formatAndSave(this)"></td>
+        <td>
+            <select onchange="updateTax(this)">
+                <option value="免稅">收益平準金</option>
+                <option value="應稅">54C 股利</option>
+            </select>
+        </td>
+        <td class="tax-tag">免稅</td>
+    `;
+}
+
+function updateTax(el) {
+    const row = el.closest('tr');
+    row.cells[3].innerText = el.value;
+    row.cells[3].style.color = el.value === '應稅' ? 'red' : 'green';
+}
+
+function saveToLocal() {
+    // 實務上會把整個月的狀態存入 db 對象再儲存
+    localStorage.setItem('myFinanceData', JSON.stringify(db));
+}
+
+// 初始化日期
+const d = new Date();
+document.getElementById('mainMonth').value = d.toISOString().slice(0, 7);
+</script>
+
+</body>
+</html>
